@@ -22,12 +22,12 @@ public:
         fHasFont = loadSharedResources();
     }
 
-    void setLabel(const std::string& label) { fLabel = label; }
+    void setLabel(const std::string& label) { fLabel = label; }   // empty: the box alone
     void setUiScale(float s)
     {
         fUiScale = s;
         fBoxH   = static_cast<int>(26 * s);
-        fLabelH = static_cast<int>(16 * s);
+        fLabelH = fLabel.empty() ? 0 : static_cast<int>(16 * s);   // no caption, no room for one
     }
 
 protected:

@@ -45,7 +45,7 @@ set(UW_UI_KNOBS "cap" CACHE STRING "Knobs: ring or cap")
 
 | Header | What |
 |---|---|
-| `Knob.hpp` | a rotary knob. `setOrigin()` is for a value with a neutral setting: it goes to the top, with a mark, and the ring fills from it |
+| `Knob.hpp` | a rotary knob. `setOrigin()` is for a value with a neutral setting: it goes to the top, with a mark, and the ring fills from it. `setInteger()` is for whole numbers: the pointer clicks from step to step, a wheel click is one step, and a range of up to 20 steps has ticks |
 | `EnvelopeGraph.hpp` | a (D)ADSR drawn and edited as a curve |
 | `Slider.hpp`, `Toggle.hpp` | a vertical fader, a checkbox |
 | `Dropdown.hpp`, `PopupMenu.hpp` | a menu's box, and the one menu an editor shares among them |

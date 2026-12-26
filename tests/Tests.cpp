@@ -1,9 +1,10 @@
-// The knob's law and the panel's layout, the parts of uw-ui that need no DGL.
+// The knob's law, its wheel in whole steps, and the panel's layout: the parts of uw-ui that need no DGL.
 
 #include "uw/ui/KnobLaw.hpp"
 #include "uw/ui/PanelLayout.hpp"
 
 #include <cstdio>
+#include <utility>
 
 using namespace uw::ui;
 
@@ -59,6 +60,49 @@ static void testLaw()
     CHECK(law.toNormalized(3.0f) == 0.0f);
 }
 
+static void testSteps()
+{
+    KnobLaw law;
+    law.setRange(0.0f, 4.0f, false);                      // NoteGran's Octaves
+    CHECK(law.steps() == 0 && law.snapped(0.3f) == 0.3f); // continuous: as it is
+    law.setInteger(true);
+    CHECK(law.steps() == 4);
+    CHECK(law.snapped(0.10f) == 0.0f && law.snapped(0.15f) == 0.25f && law.snapped(0.9f) == 1.0f);
+
+    law.setRange(-2.0f, 2.0f, false);                     // its Octave, 0 at the top
+    law.setOrigin(0.0f);
+    CHECK(law.steps() == 4 && law.snapped(0.45f) == 0.5f && law.snapped(0.3f) == 0.25f);
+
+    // Every step is reachable from its neighbour, up and down, and survives the trip to a position.
+    for (const auto& r : { std::pair<float, float>{ 1.0f, 96.0f }, { 0.0f, 9999.0f }, { -24.0f, 24.0f } })
+    {
+        law.setRange(r.first, r.second, false);
+        for (float v = r.first; v <= r.second; v += 1.0f)
+            CHECK(law.toReal(law.toNormalized(v)) == v && law.snapped(law.toNormalized(v)) == law.toNormalized(v));
+        CHECK(law.toReal(law.toNormalized(r.second + 1.0f)) == r.second);
+        CHECK(law.toReal(law.toNormalized(r.first - 1.0f)) == r.first);
+    }
+}
+
+static void testScroll()
+{
+    ScrollSteps wheel;                                    // clicks: a step each, whatever their size
+    CHECK(wheel.add(1.0, 1000) == 1 && wheel.add(0.1, 1100) == 1 && wheel.add(-0.1, 1200) == -1);
+    CHECK(wheel.add(3.0, 1210) == 1);                     // turned round at once
+    CHECK(wheel.add(1.0, 1215) == 1 && wheel.add(2.0, 1220) == 1);   // fast clicks
+    CHECK(wheel.add(0.0, 1300) == 0);
+
+    ScrollSteps pad;                                      // a swipe: one at once, then one a line
+    int steps = 0;
+    for (unsigned i = 0; i < 41; ++i) steps += pad.add(0.125, 5000 + 8 * i);
+    CHECK(steps == 1 + 5);
+
+    ScrollSteps slow;                                     // tenths, which don't add up exactly
+    steps = 0;
+    for (unsigned i = 0; i < 41; ++i) steps += slow.add(-0.1, 5000 + 8 * i);
+    CHECK(steps == -(1 + 4));
+}
+
 static void testFlow()
 {
     const Cell area { 10, 20, 300, 100 };
@@ -89,6 +133,8 @@ static void testColumns()
 int main()
 {
     testLaw();
+    testSteps();
+    testScroll();
     testFlow();
     testColumns();
     std::printf(gFailed ? "%d failed\n" : "all passed\n", gFailed);

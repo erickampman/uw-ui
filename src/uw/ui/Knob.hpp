@@ -12,6 +12,9 @@
 // Drag up or down; Control or Command makes it ten times finer; the wheel steps; Shift-click or
 // double-click goes back to the default.
 //
+// With setInteger(true) the pointer clicks from step to step, a click of the wheel is one step, and a
+// short range has a tick at each.
+//
 // DPF's KnobEventHandler does the mouse, always in a linear 0..1, and KnobLaw maps that to real
 // units. DPF's own log scale is broken (it re-applies logscale() to its accumulator on every motion
 // event, pinning wide ranges near the minimum), and this way every knob has the same travel.
@@ -73,8 +76,8 @@ public:
         KnobEventHandler::setDefault(fLaw.toNormalized(fDef));
         repaint();
     }
-    // The value moves in whole steps.
-    void setInteger(bool integer) { fLaw.setInteger(integer); }
+    // The value moves in whole steps, and so does the pointer.
+    void setInteger(bool integer) { fLaw.setInteger(integer); repaint(); }
 
     void setRealValue(float v, bool sendCallback = false)
     {
@@ -150,14 +153,27 @@ protected:
     }
 
     bool onMouse(const MouseEvent& ev)   override { return fEnabled && mouseEvent(ev); }
-    bool onScroll(const ScrollEvent& ev) override { return fEnabled && scrollEvent(ev); }
+    bool onScroll(const ScrollEvent& ev) override
+    {
+        if (!fEnabled) return false;
+        if (!fLaw.isInteger()) return scrollEvent(ev);
+        if (!contains(ev.pos)) return false;
+        if (const int step = fScroll.add(ev.delta.getY(), ev.time))
+            setRealValue(getRealValue() + static_cast<float>(step), true);   // the law keeps it in range
+        return true;
+    }
     bool onMotion(const MotionEvent& ev) override
     {
         if (!fEnabled) return false;
         // DPF's fine drag is Control; Command does the same. (Shift is its reset to the default.)
         MotionEvent adjusted = ev;
         if (ev.mod & kModifierSuper) adjusted.mod |= kModifierControl;
-        return motionEvent(adjusted);
+        // In whole steps, only a new value goes to the callback, not every pixel of the drag.
+        fDragFrom = getRealValue();
+        fInMotion = true;
+        const bool used = motionEvent(adjusted);
+        fInMotion = false;
+        return used;
     }
 
 private:
@@ -183,7 +199,7 @@ private:
         if (!fEnabled) { if (!coloured) pointer = Color(130, 134, 140); }
         else if (uicolour::contrast(cap, pointer) < 3.0f) pointer = coloured ? light : track;
 
-        const float value = angleFor(getNormalizedValue());
+        const float value = angleFor(fLaw.snapped(getNormalizedValue()));
         const float start = angleFor(fLaw.hasOrigin() ? 0.5f : 0.0f);
 
         // The ring: a dark track, filled from the origin or the minimum to the value.
@@ -196,6 +212,14 @@ private:
         {
             beginPath(); arc(cx, cy, r * f.ringAt, from, to, CW);
             strokeColor(accent); stroke();
+        }
+        // A short range's steps, as ticks outside the ring.
+        if (const int steps = fLaw.steps(); steps > 0 && steps <= kMostTicks)
+        {
+            strokeWidth(std::fmax(1.0f, r * 0.04f));
+            strokeColor(uicolour::withAlpha(uicolour::caption(), fEnabled ? 0.60f : 0.30f));
+            for (int i = 0; i <= steps; ++i)
+                radialLine(cx, cy, angleFor(fLaw.toNormalized(fLaw.minimum() + static_cast<float>(i))), r * 1.02f, r * 1.09f);
         }
         // The origin's mark: at that value the ring is empty, and mustn't read as "off".
         if (fLaw.hasOrigin())
@@ -224,10 +248,17 @@ private:
 
     // KnobEventHandler::Callback: 0..1 in, real units out.
     void knobDragStarted(SubWidget*) override  { if (fCallback) fCallback->knobDragStarted(this); }
-    void knobDragFinished(SubWidget*) override { if (fCallback) fCallback->knobDragFinished(this); }
+    void knobDragFinished(SubWidget*) override
+    {
+        // The next drag starts from the step shown.
+        if (fLaw.isInteger()) KnobEventHandler::setValue(fLaw.snapped(KnobEventHandler::getValue()), false);
+        if (fCallback) fCallback->knobDragFinished(this);
+    }
     void knobValueChanged(SubWidget*, float at) override
     {
-        if (fCallback) fCallback->knobValueChanged(this, fLaw.toReal(at));
+        const float v = fLaw.toReal(at);
+        const bool same = fInMotion && fLaw.isInteger() && v == fDragFrom;
+        if (fCallback && !same) fCallback->knobValueChanged(this, v);
         repaint();
     }
     // One begin/change/end gesture for the host.
@@ -250,8 +281,13 @@ private:
         return buf;
     }
 
+    static constexpr int kMostTicks = 20;   // more would run together
+
     Callback*                         fCallback;
     uw::ui::KnobLaw                   fLaw;
+    uw::ui::ScrollSteps               fScroll;
+    float                             fDragFrom = 0.0f;    // the value before this drag event
+    bool                              fInMotion = false;   // inside a drag event
     float                             fDef = 0.0f;
     std::string                       fLabel;
     std::function<std::string(float)> fFormat;

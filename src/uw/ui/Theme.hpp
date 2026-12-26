@@ -31,13 +31,20 @@ enum class KnobForm {
 };
 enum class CapColour {
     FromPanel,    // the panel's colour, lightened
-    Neutral,      // Theme::neutralCap
+    Neutral,      // UiTheme::neutralCap
 };
 
-struct Theme
+struct UiTheme
 {
     Color panel       { 40, 43, 50 };   // GroupBox's fill
     Color panelBorder { 62, 67, 77 };
+
+    // A knob's value box and its ring's track. An editor with a light side sets these too, and
+    // repaints; the knob's pointer turns dark by itself on a light cap.
+    Color well       { 20, 22, 27 };
+    Color wellBorder { 46, 50, 58 };
+    Color wellText   { 226, 230, 236 };
+    Color track      { 16, 17, 20 };
 
     KnobForm  knobForm  = UW_UI_KNOBS_CAP ? KnobForm::ColouredCap : KnobForm::Ring;
     CapColour capColour = UW_UI_CAPS_NEUTRAL ? CapColour::Neutral : CapColour::FromPanel;   // for Ring
@@ -61,9 +68,9 @@ struct Theme
     }
 };
 
-inline Theme& uiTheme()
+inline UiTheme& uiTheme()
 {
-    static Theme theme;
+    static UiTheme theme;
     return theme;
 }
 

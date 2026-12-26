@@ -15,6 +15,10 @@
 // With setInteger(true) the pointer clicks from step to step, a click of the wheel is one step, and a
 // short range has a tick at each.
 //
+// Options, off unless set: setTypedEntry(), a click on the value box to type one (Enter sets it,
+// Escape doesn't); setShiftFine(), Shift for the fine drag instead of the reset; setResettable(false),
+// for a control that doesn't know its default.
+//
 // DPF's KnobEventHandler does the mouse, always in a linear 0..1, and KnobLaw maps that to real
 // units. DPF's own log scale is broken (it re-applies logscale() to its accumulator on every motion
 // event, pinning wide ranges near the minimum), and this way every knob has the same travel.
@@ -31,6 +35,7 @@
 
 #include <cmath>
 #include <cstdio>
+#include <cstdlib>
 #include <functional>
 #include <string>
 
@@ -52,14 +57,13 @@ public:
     };
 
     explicit Knob(Widget* parent, Callback* callback)
-        : NanoSubWidget(parent), KnobEventHandler(this), fCallback(callback)
-    {
-        fHasFont = loadSharedResources();   // DPF's DejaVu Sans
-        KnobEventHandler::setRange(0.0f, 1.0f);
-        KnobEventHandler::setDefault(0.0f);
-        setOrientation(KnobEventHandler::Vertical);
-        KnobEventHandler::setCallback(this);
-    }
+        : NanoSubWidget(parent), KnobEventHandler(this), fCallback(callback) { init(); }
+
+    // Draws in its parent's NanoVG context instead of one of its own. For a knob made while the
+    // editor is open (by a click, say): a new context can't be made outside a paint.
+    struct SharedContext {};
+    Knob(NanoSubWidget* parent, Callback* callback, SharedContext)
+        : NanoSubWidget(parent), KnobEventHandler(this), fCallback(callback) { init(); }
 
     void configure(float min, float max, bool logarithmic, float def)
     {
@@ -89,6 +93,10 @@ public:
     void setAccentColor(Color color)        { fAccent = color; }
     void setFormatter(std::function<std::string(float)> fn) { fFormat = std::move(fn); }
 
+    void setTypedEntry(bool on) { fTypedEntry = on; if (!on) fTyping = false; }
+    void setShiftFine(bool on)  { fShiftFine = on; }
+    void setResettable(bool on) { fResettable = on; }
+
     // Disabled: greyed out, its value still shown, and no interaction.
     void setEnabled(bool e) { if (fEnabled != e) { fEnabled = e; repaint(); } }
     bool isEnabled() const  { return fEnabled; }
@@ -108,18 +116,9 @@ protected:
         const float w = getWidth();
         const float h = getHeight();
 
-        // Caption, knob and value as one unit, centred in the cell.
-        const float labelBand = 16.0f * fTextScale;
-        const float valueBand = 18.0f * fTextScale;
-        const float cx        = w * 0.5f;
-        float d = fDiameter > 0.0f ? fDiameter : (h - labelBand - valueBand);
-        d = std::fmax(0.0f, std::fmin(d, std::fmin(w, h - labelBand - valueBand)));
-        const float r     = d * 0.5f;
-        const float lift  = r * 0.18f;   // the ring is open at the bottom: the value moves up into the gap
-        const float unitH = labelBand + d + valueBand - lift;
-        const float top   = std::fmax(0.0f, (h - unitH) * 0.5f);
-
-        drawKnob(cx, top + labelBand + r, r);
+        const float cx = w * 0.5f;
+        const Placing at = placing(w, h);
+        drawKnob(cx, at.centre, at.r);
 
         if (fHasFont)
         {
@@ -132,27 +131,65 @@ protected:
                 textAlign(ALIGN_CENTER | ALIGN_TOP);
                 fitFont(*this, fLabel.c_str(), 12.0f * fTextScale, w - 4.0f * fTextScale);
                 fillColor(fEnabled ? uicolour::lighter(fAccent, 0.45f) : uicolour::dimText());
-                text(cx, top, fLabel.c_str(), nullptr);
+                text(cx, at.top, fLabel.c_str(), nullptr);
             }
 
-            const std::string readout = fFormat ? fFormat(real) : defaultFormat(real);
-            const float bh = valueBand - 2.0f;
-            const float bw = std::fmin(w - 4.0f, 64.0f * fTextScale);
-            const float bx = cx - bw * 0.5f, by = top + labelBand + d + 1.0f - lift;
-            beginPath(); roundedRect(bx, by, bw, bh, 3.0f);
-            fillColor(uicolour::well()); fill();
-            strokeColor(uicolour::wellBorder()); strokeWidth(1.0f); stroke();
+            const std::string readout = fTyping ? fTyped + "|" : fFormat ? fFormat(real) : defaultFormat(real);
+            const float bw = at.boxW, bh = at.boxH, by = at.boxY;
+            beginPath(); roundedRect(at.boxX, by, bw, bh, 3.0f);
+            fillColor(uiTheme().well); fill();
+            strokeColor(fTyping ? uicolour::lighter(fAccent, 0.2f) : uiTheme().wellBorder);
+            strokeWidth(fTyping ? 1.5f : 1.0f); stroke();
             if (!readout.empty())
             {
                 textAlign(ALIGN_CENTER | ALIGN_MIDDLE);
                 fitFont(*this, readout.c_str(), 11.5f * fTextScale, bw - 4.0f);
-                fillColor(fEnabled ? uicolour::text() : uicolour::dimText());
+                fillColor(fEnabled ? uiTheme().wellText : uicolour::dimText());
                 text(cx, by + bh * 0.5f, readout.c_str(), nullptr);
             }
         }
     }
 
-    bool onMouse(const MouseEvent& ev)   override { return fEnabled && mouseEvent(ev); }
+    bool onMouse(const MouseEvent& ev) override
+    {
+        if (!fEnabled) return false;
+        if (fTypedEntry && ev.press && ev.button == 1)
+        {
+            const Placing at = placing(getWidth(), getHeight());
+            const double x = ev.pos.getX(), y = ev.pos.getY();
+            if (x >= at.boxX && x < at.boxX + at.boxW && y >= at.boxY && y < at.boxY + at.boxH)
+            {
+                if (!fTyping) startTyping();
+                return true;
+            }
+            // A click anywhere else drops what was typed, and does nothing more.
+            if (fTyping) { stopTyping(); return true; }
+        }
+        // DPF resets on a Shift-click, and then doesn't start the drag.
+        MouseEvent adjusted = ev;
+        if (ev.press && (fShiftFine || !fResettable)) adjusted.mod &= ~static_cast<uint>(kModifierShift);
+        return mouseEvent(adjusted);
+    }
+    // DGL offers the keys to every visible widget: only a knob being typed into takes them.
+    bool onKeyboard(const KeyboardEvent& ev) override
+    {
+        if (!fTyping) return false;
+        if (!ev.press) return true;
+        if (ev.key == kKeyEnter) commitTyped();
+        else if (ev.key == kKeyEscape) stopTyping();
+        else if ((ev.key == kKeyBackspace || ev.key == kKeyDelete) && !fTyped.empty()) { fTyped.pop_back(); repaint(); }
+        return true;
+    }
+    bool onCharacterInput(const CharacterInputEvent& ev) override
+    {
+        if (!fTyping) return false;
+        for (const char* p = ev.string; *p != '\0'; ++p)
+            if ((*p >= '0' && *p <= '9') || (*p == '-' && fTyped.empty())
+                || (*p == '.' && fTyped.find('.') == std::string::npos))
+                fTyped += *p;
+        repaint();
+        return true;
+    }
     bool onScroll(const ScrollEvent& ev) override
     {
         if (!fEnabled) return false;
@@ -168,6 +205,8 @@ protected:
         // DPF's fine drag is Control; Command does the same. (Shift is its reset to the default.)
         MotionEvent adjusted = ev;
         if (ev.mod & kModifierSuper) adjusted.mod |= kModifierControl;
+        if (fShiftFine && (ev.mod & kModifierShift))
+            adjusted.mod = (adjusted.mod & ~static_cast<uint>(kModifierShift)) | kModifierControl;
         // In whole steps, only a new value goes to the callback, not every pixel of the drag.
         fDragFrom = getRealValue();
         fInMotion = true;
@@ -177,6 +216,57 @@ protected:
     }
 
 private:
+    void init()
+    {
+        fHasFont = loadSharedResources();   // DPF's DejaVu Sans
+        KnobEventHandler::setRange(0.0f, 1.0f);
+        KnobEventHandler::setDefault(0.0f);
+        setOrientation(KnobEventHandler::Vertical);
+        KnobEventHandler::setCallback(this);
+    }
+
+    // Caption, knob and value as one unit, centred in the cell. For drawing and for clicks.
+    struct Placing { float r, top, centre, boxX, boxY, boxW, boxH; };
+    Placing placing(float w, float h) const
+    {
+        const float labelBand = 16.0f * fTextScale;
+        const float valueBand = 18.0f * fTextScale;
+        float d = fDiameter > 0.0f ? fDiameter : (h - labelBand - valueBand);
+        d = std::fmax(0.0f, std::fmin(d, std::fmin(w, h - labelBand - valueBand)));
+        const float r     = d * 0.5f;
+        const float lift  = r * 0.18f;   // the ring is open at the bottom: the value moves up into the gap
+        const float unitH = labelBand + d + valueBand - lift;
+        const float top   = std::fmax(0.0f, (h - unitH) * 0.5f);
+        const float boxW  = std::fmin(w - 4.0f, 64.0f * fTextScale);
+        return { r, top, top + labelBand + r, (w - boxW) * 0.5f, top + labelBand + d + 1.0f - lift, boxW, valueBand - 2.0f };
+    }
+
+    void startTyping()
+    {
+        char buf[32];
+        std::snprintf(buf, sizeof(buf), "%g", static_cast<double>(getRealValue()));
+        fTyped  = buf;
+        fTyping = true;
+        getWindow().focus();   // or the keys go to the host (REAPER takes Backspace as "remove the FX")
+        repaint();
+    }
+    void stopTyping() { fTyping = false; repaint(); }
+    void commitTyped()
+    {
+        char* end = nullptr;
+        const float v = std::strtof(fTyped.c_str(), &end);
+        const bool number = end != fTyped.c_str();
+        stopTyping();
+        if (number) setAsGesture(v);
+    }
+    // One begin/change/end gesture for the host.
+    void setAsGesture(float v)
+    {
+        if (fCallback) fCallback->knobDragStarted(this);
+        setRealValue(v, true);
+        if (fCallback) fCallback->knobDragFinished(this);
+    }
+
     // The proportions of the two forms, as fractions of the radius.
     struct Form { float ringAt, ringWidth, cap, pointerFrom, pointerTo, pointerWidth, markFrom; };
 
@@ -184,20 +274,21 @@ private:
     {
         static constexpr Form kRing { 0.91f, 0.16f, 0.70f, 0.18f, 0.64f, 0.11f, 0.80f };
         static constexpr Form kCap  { 0.95f, 0.10f, 0.76f, 0.20f, 0.62f, 0.13f, 0.88f };
-        const Theme& theme  = uiTheme();
+        const UiTheme& theme = uiTheme();
         const bool coloured = theme.knobForm == KnobForm::ColouredCap;
         const Form& f       = coloured ? kCap : kRing;
 
         const Color accent  = fEnabled ? fAccent : uicolour::disabled();
-        const Color track   = Color(16, 17, 20);
+        const Color track   = theme.track;
+        const Color dark    = Color(16, 17, 20);
         const Color cap     = fEnabled ? theme.cap(fAccent)
                             : coloured ? accent : uicolour::withAlpha(theme.cap(fAccent), 0.55f);
         // A dark pointer on a coloured cap, a light one on a quiet cap, unless the cap's shade leaves
         // it too little contrast (3:1 is WCAG's minimum for a control's parts).
         const Color light = uicolour::pointer();
-        Color pointer     = coloured ? track : light;
+        Color pointer     = coloured ? dark : light;
         if (!fEnabled) { if (!coloured) pointer = Color(130, 134, 140); }
-        else if (uicolour::contrast(cap, pointer) < 3.0f) pointer = coloured ? light : track;
+        else if (uicolour::contrast(cap, pointer) < 3.0f) pointer = coloured ? light : dark;
 
         const float value = angleFor(fLaw.snapped(getNormalizedValue()));
         const float start = angleFor(fLaw.hasOrigin() ? 0.5f : 0.0f);
@@ -261,14 +352,7 @@ private:
         if (fCallback && !same) fCallback->knobValueChanged(this, v);
         repaint();
     }
-    // One begin/change/end gesture for the host.
-    void knobDoubleClicked(SubWidget*) override
-    {
-        if (!fCallback) return;
-        fCallback->knobDragStarted(this);
-        KnobEventHandler::setValue(fLaw.toNormalized(fDef), true);
-        fCallback->knobDragFinished(this);
-    }
+    void knobDoubleClicked(SubWidget*) override { if (fCallback && fResettable) setAsGesture(fDef); }
 
     static constexpr float kArcStart = 0.75f * 3.14159265358979f;   // 135°, down and to the left
     static constexpr float kArcSweep = 1.50f * 3.14159265358979f;   // 270°, open at the bottom
@@ -294,6 +378,11 @@ private:
     Color                             fAccent { 79, 208, 224 };
     bool                              fHasFont = false;
     bool                              fEnabled = true;
+    bool                              fTypedEntry = false;
+    bool                              fShiftFine = false;
+    bool                              fResettable = true;
+    bool                              fTyping = false;
+    std::string                       fTyped;
     float                             fDiameter = 0.0f;   // 0: fit the cell
     float                             fTextScale = 1.0f;
 

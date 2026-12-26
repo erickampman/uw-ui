@@ -21,14 +21,17 @@ uiTheme().panel       = Color(42, 34, 26);
 uiTheme().panelBorder = Color(74, 62, 48);
 ```
 
+An editor with a light theme also sets `well`, `wellBorder`, `wellText` and `track`, each time its theme
+changes, and repaints. The other widgets are drawn for a dark editor only.
+
 ## The settings
 
 | Setting | Value | The knobs |
 |---|---|---|
 | `UW_UI_KNOBS` | `ring` (default) | a quiet cap with a light pointer; the value ring has the section's colour |
 | | `cap` | the cap has the section's colour, with a dark pointer and a thinner ring |
-| `UW_UI_CAPS` | `panel` (default) | ring's cap is `Theme::panel`, lightened |
-| | `neutral` | ring's cap is a grey, `Theme::neutralCap` |
+| `UW_UI_CAPS` | `panel` (default) | ring's cap is `UiTheme::panel`, lightened |
+| | `neutral` | ring's cap is a grey, `UiTheme::neutralCap` |
 | `UW_UI_CAP_SHADE` | -50 to 50 (default -15) | either form's cap, that many percent darker or lighter. The pointer changes between dark and light if it would be hard to see |
 
 A project that wants another look sets it before `add_subdirectory()`:
@@ -45,7 +48,7 @@ set(UW_UI_KNOBS "cap" CACHE STRING "Knobs: ring or cap")
 
 | Header | What |
 |---|---|
-| `Knob.hpp` | a rotary knob. `setOrigin()` is for a value with a neutral setting: it goes to the top, with a mark, and the ring fills from it. `setInteger()` is for whole numbers: the pointer clicks from step to step, a wheel click is one step, and a range of up to 20 steps has ticks |
+| `Knob.hpp` | a rotary knob. `setOrigin()` is for a value with a neutral setting: it goes to the top, with a mark, and the ring fills from it. `setInteger()` is for whole numbers: the pointer clicks from step to step, a wheel click is one step, and a range of up to 20 steps has ticks. Off unless set: `setTypedEntry()`, a click on the value box to type one; `setShiftFine()`, Shift for the fine drag; `setResettable(false)`. `Knob::SharedContext` is for a knob made while the editor is open |
 | `EnvelopeGraph.hpp` | a (D)ADSR drawn and edited as a curve |
 | `Slider.hpp`, `Toggle.hpp` | a vertical fader, a checkbox |
 | `Dropdown.hpp`, `PopupMenu.hpp` | a menu's box, and the one menu an editor shares among them |
